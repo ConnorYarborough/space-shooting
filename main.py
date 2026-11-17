@@ -6,6 +6,14 @@ TITLE = "Main Menu Demo"
 
 MENU_OPTIONS = ["Play", "How to Play", "Quit"]
 
+class space(arcade.Sprite)
+    def __init__(self):
+        super().__init__()
+        self.fuel =100
+
+    def update(self, delta_time: float = 1 / 60):
+        pass # TODD: move, burn fuel
+
 
 class MenuView(arcade.View):
     def __init__(self):
