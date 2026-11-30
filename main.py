@@ -35,6 +35,7 @@ class MenuView(arcade.View):
 
     def on_draw(self):
         self.clear()
+
         self.title_text.draw()
         for i, text in enumerate(self.option_texts):
             if i == self.selected:
