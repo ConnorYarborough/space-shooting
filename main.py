@@ -50,7 +50,7 @@ BOSS_BONUS_POINTS = 1000
 VICTORY_BONUS_POINTS = 5000
 BOSS_SHOT_SECONDS = 1.0
 BOSS_SPEED = 2.0
-BOMB_COOLDOWN_SECONDS = 45.0
+BOMB_COOLDOWN_SECONDS = 30.0
 BOMB_BOSS_DAMAGE = 100
 ENEMY_LASER_SPEED = 5
 ASTEROID_SPAWN_MIN_SECONDS = 15
@@ -83,23 +83,52 @@ class HUD:
         self.lives_text = arcade.Text(
             "Lives: 3", SCREEN_WIDTH - 20, SCREEN_HEIGHT - 30,
             arcade.color.WHITE, 18, anchor_x="right")
-        self.health_text = arcade.Text(
-            "Health: 100", SCREEN_WIDTH - 20, SCREEN_HEIGHT - 58,
-            arcade.color.GREEN, 16, anchor_x="right")
+        self.health_label = arcade.Text(
+            "Health", SCREEN_WIDTH - 20, SCREEN_HEIGHT - 58,
+            arcade.color.WHITE, 16, anchor_x="right")
+        self.health = MAX_HEALTH
+        self.health_bar_width = 150
+        self.health_bar_height = 14
+        self.health_bar_right = SCREEN_WIDTH - 20
+        self.health_bar_left = self.health_bar_right - self.health_bar_width
+        self.health_bar_bottom = SCREEN_HEIGHT - 78
+        self.health_bar_top = self.health_bar_bottom + self.health_bar_height
 
     def update(self, score, wave, best, lives, health):
         self.score_text.text = f"Score: {score}"
         self.wave_text.text = f"Wave: {wave}"
         self.best_text.text = f"Best: {best}"
         self.lives_text.text = f"Lives: {lives}"
-        self.health_text.text = f"Health: {health}"
+        self.health = max(0, min(MAX_HEALTH, health))
 
     def draw(self):
         self.score_text.draw()
         self.wave_text.draw()
         self.best_text.draw()
         self.lives_text.draw()
-        self.health_text.draw()
+        self.health_label.draw()
+        arcade.draw_lrbt_rectangle_filled(
+            self.health_bar_left, self.health_bar_right,
+            self.health_bar_bottom, self.health_bar_top,
+            arcade.color.DARK_GRAY)
+        health_fraction = self.health / MAX_HEALTH
+        if health_fraction > 0:
+            if health_fraction > 0.5:
+                health_color = arcade.color.GREEN
+            elif health_fraction > 0.25:
+                health_color = arcade.color.YELLOW
+            else:
+                health_color = arcade.color.RED
+            arcade.draw_lrbt_rectangle_filled(
+                self.health_bar_left,
+                self.health_bar_left
+                + self.health_bar_width * health_fraction,
+                self.health_bar_bottom, self.health_bar_top,
+                health_color)
+        arcade.draw_lrbt_rectangle_outline(
+            self.health_bar_left, self.health_bar_right,
+            self.health_bar_bottom, self.health_bar_top,
+            arcade.color.WHITE, 2)
 
 
 class Player(arcade.Sprite):
@@ -114,6 +143,7 @@ class Player(arcade.Sprite):
         self.fire_cooldown = 0.25      # seconds between shots
         self.time_since_shot = 0.0
         self.power_up_active = False
+        self.invulnerable_timer = 0.0
 
     @property
     def movement_speed(self):
@@ -128,6 +158,7 @@ class Player(arcade.Sprite):
             self.change_x = direction * self.movement_speed
 
     def update(self, delta_time: float = 1 / 60):
+        self.invulnerable_timer = max(0.0, self.invulnerable_timer - delta_time)
         super().update()               # Sprite moves us by change_x / change_y
         if self.left < 0:
             self.left = 0
@@ -135,7 +166,14 @@ class Player(arcade.Sprite):
             self.right = SCREEN_WIDTH
 
     def take_damage(self, amount):
+        if self.invulnerable_timer > 0:
+            return False
         self.health = max(0, self.health - amount)
+        if self.health == 0:
+            self.invulnerable_timer = 2.0
+        else:
+            self.invulnerable_timer = 0.75
+        return True
 
     def heal(self, amount):
         self.health = min(MAX_HEALTH, self.health + amount)
@@ -437,6 +475,8 @@ class MiniShooter(arcade.Window):
         self.game_state = "menu"
         self.level = 1
         self.victory = False
+        self.menu_selection = 0
+        self.menu_options = ("START GAME", "CONTROLS", "QUIT")
         self.victory_title_text = arcade.Text(
             "VICTORY!", SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2 + 65,
             arcade.color.YELLOW, 48, anchor_x="center")
@@ -506,6 +546,26 @@ class MiniShooter(arcade.Window):
         except OSError:
             pass
 
+    def lose_life(self):
+        self.lives -= 1
+        if self.lives > 0:
+            self.player.health = MAX_HEALTH
+            self.player.center_x = SCREEN_WIDTH / 2
+            self.player.center_y = 60
+            self.player.change_x = 0
+            self.player.invulnerable_timer = 2.0
+            for laser in list(self.enemy_laser_list):
+                laser.remove_from_sprite_lists()
+            self.announcement_text = (
+                f"LIFE LOST! {self.lives} LIVES LEFT"
+            )
+            self.announcement_timer = 3.0
+        else:
+            self.game_over = True
+            self.firing = False
+            self.player.change_x = 0
+            arcade.play_sound(self.game_over_sound, volume=0.7)
+
     def setup(self):
         self.stop_menu_music()
         self.stop_game_music()
@@ -557,12 +617,12 @@ class MiniShooter(arcade.Window):
         if self.game_state == "menu":
             self.draw_menu_overlay("MINI SHOOTER", (
                 (SCREEN_HEIGHT / 2 - 20, "START GAME"),
-                (SCREEN_HEIGHT / 2 - 80, "QUIT"),
+                (SCREEN_HEIGHT / 2 - 80, "CONTROLS"),
+                (SCREEN_HEIGHT / 2 - 140, "QUIT"),
             ))
-            arcade.draw_text(
-                "Move: Left/Right    Shoot: Space    Bomb: B    Pause: P",
-                             SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2 - 125,
-                             arcade.color.WHITE, 16, anchor_x="center")
+            return
+        if self.game_state == "controls":
+            self.draw_controls_screen()
             return
 
         self.enemy_list.draw()
@@ -692,8 +752,54 @@ class MiniShooter(arcade.Window):
             arcade.draw_lrbt_rectangle_outline(
                 button_left, button_right, button_bottom, button_top,
                 arcade.color.WHITE, 2)
-            arcade.draw_text(label, SCREEN_WIDTH / 2, button_bottom + 12,
-                             arcade.color.WHITE, 18, anchor_x="center")
+            is_selected = (
+                self.game_state == "menu"
+                and self.menu_selection
+                == self.menu_options.index(label)
+            )
+            display_label = f"> {label} <" if is_selected else label
+            arcade.draw_text(
+                display_label, SCREEN_WIDTH / 2, button_bottom + 12,
+                arcade.color.GOLD if is_selected else arcade.color.WHITE,
+                18, anchor_x="center")
+
+    def draw_controls_screen(self):
+        arcade.draw_lrbt_rectangle_filled(
+            0, SCREEN_WIDTH, 0, SCREEN_HEIGHT, arcade.color.BLACK)
+        arcade.draw_lrbt_rectangle_filled(
+            SCREEN_WIDTH / 2 - 230, SCREEN_WIDTH / 2 + 230,
+            SCREEN_HEIGHT / 2 - 210, SCREEN_HEIGHT / 2 + 220,
+            (25, 35, 55, 255))
+        arcade.draw_lrbt_rectangle_outline(
+            SCREEN_WIDTH / 2 - 230, SCREEN_WIDTH / 2 + 230,
+            SCREEN_HEIGHT / 2 - 210, SCREEN_HEIGHT / 2 + 220,
+            arcade.color.WHITE, 2)
+        arcade.draw_text(
+            "CONTROLS", SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2 + 175,
+            arcade.color.YELLOW, 30, anchor_x="center")
+        arcade.draw_text(
+            "LEFT / RIGHT or A / D: Move\n"
+            "SPACE: Shoot\n"
+            "B: Use bomb\n"
+            "P: Pause or resume\n"
+            "R: Restart\n"
+            "ESC: Return or quit",
+            SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2 + 105,
+            arcade.color.WHITE, 20,
+            width=420, anchor_x="center", multiline=True,
+            align="center")
+        button_bottom = SCREEN_HEIGHT / 2 - 175
+        arcade.draw_lrbt_rectangle_filled(
+            SCREEN_WIDTH / 2 - 120, SCREEN_WIDTH / 2 + 120,
+            button_bottom, button_bottom + 42,
+            arcade.color.DARK_BLUE)
+        arcade.draw_lrbt_rectangle_outline(
+            SCREEN_WIDTH / 2 - 120, SCREEN_WIDTH / 2 + 120,
+            button_bottom, button_bottom + 42,
+            arcade.color.WHITE, 2)
+        arcade.draw_text(
+            "BACK", SCREEN_WIDTH / 2, button_bottom + 12,
+            arcade.color.WHITE, 18, anchor_x="center")
 
     def defeat_enemy(self, enemy):
         self.explosions.append([enemy.center_x, enemy.center_y, 0.0])
@@ -874,7 +980,7 @@ class MiniShooter(arcade.Window):
                 self.enemy_laser_list.append(laser)
                 arcade.play_sound(self.boss_shoot_sound, volume=0.4)
 
-        self.player_list.update()
+        self.player_list.update(delta_time)
         self.enemy_list.update()
         self.zigzag_enemy_list.update(delta_time)
         self.hover_enemy_list.update(delta_time)
@@ -946,8 +1052,7 @@ class MiniShooter(arcade.Window):
             self.player.heal(HEALTH_KIT_HEAL_AMOUNT)
             arcade.play_sound(self.power_up_sound, volume=0.6)
         if self.player.health <= 0:
-            self.game_over = True
-            arcade.play_sound(self.game_over_sound, volume=0.7)
+            self.lose_life()
 
         for bullet in self.bullet_list:
             if arcade.check_for_collision_with_list(bullet, self.asteroid_list):
@@ -987,10 +1092,28 @@ class MiniShooter(arcade.Window):
 
     def on_key_press(self, key, modifiers):
         if self.game_state == "menu":
-            if key in (arcade.key.ENTER, arcade.key.RETURN):
-                self.setup()
+            if key == arcade.key.UP:
+                self.menu_selection = (self.menu_selection - 1) % len(
+                    self.menu_options)
+            elif key == arcade.key.DOWN:
+                self.menu_selection = (self.menu_selection + 1) % len(
+                    self.menu_options)
+            elif key in (arcade.key.ENTER, arcade.key.RETURN):
+                choice = self.menu_options[self.menu_selection]
+                if choice == "START GAME":
+                    self.setup()
+                elif choice == "CONTROLS":
+                    self.game_state = "controls"
+                else:
+                    self.close()
             elif key == arcade.key.ESCAPE:
                 self.close()
+            return
+        if self.game_state == "controls":
+            if key in (
+                    arcade.key.ESCAPE, arcade.key.M,
+                    arcade.key.ENTER, arcade.key.RETURN):
+                self.game_state = "menu"
             return
 
         if self.victory:
@@ -1030,9 +1153,9 @@ class MiniShooter(arcade.Window):
             self.player.change_x = 0
             return
 
-        if key == arcade.key.LEFT:
+        if key in (arcade.key.LEFT, arcade.key.A):
             self.player.change_x = -self.player.movement_speed
-        elif key == arcade.key.RIGHT:
+        elif key in (arcade.key.RIGHT, arcade.key.D):
             self.player.change_x = self.player.movement_speed
         elif key == arcade.key.SPACE:
             self.firing = True
@@ -1048,10 +1171,17 @@ class MiniShooter(arcade.Window):
                 (SCREEN_HEIGHT / 2 - 125, "KEEP PLAYING"),
                 (SCREEN_HEIGHT / 2 - 180, "MAIN MENU"),
             )
+        elif self.game_state == "controls":
+            button_bottom = SCREEN_HEIGHT / 2 - 175
+            if (SCREEN_WIDTH / 2 - 120 <= x <= SCREEN_WIDTH / 2 + 120
+                    and button_bottom <= y <= button_bottom + 42):
+                self.game_state = "menu"
+            return
         elif self.game_state == "menu":
             buttons = (
                 (SCREEN_HEIGHT / 2 - 20, "START GAME"),
-                (SCREEN_HEIGHT / 2 - 80, "QUIT"),
+                (SCREEN_HEIGHT / 2 - 80, "CONTROLS"),
+                (SCREEN_HEIGHT / 2 - 140, "QUIT"),
             )
         elif self.paused:
             buttons = (
@@ -1067,6 +1197,8 @@ class MiniShooter(arcade.Window):
                     and button_bottom <= y <= button_bottom + 42):
                 if label == "START GAME":
                     self.setup()
+                elif label == "CONTROLS":
+                    self.game_state = "controls"
                 elif label == "KEEP PLAYING":
                     self.victory = False
                 elif label == "MAIN MENU":
@@ -1087,7 +1219,7 @@ class MiniShooter(arcade.Window):
                 return
 
     def on_key_release(self, key, modifiers):
-        if key in (arcade.key.LEFT, arcade.key.RIGHT):
+        if key in (arcade.key.LEFT, arcade.key.RIGHT, arcade.key.A, arcade.key.D):
             self.player.change_x = 0
         elif key == arcade.key.SPACE:
             self.firing = False
